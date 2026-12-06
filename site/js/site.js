@@ -950,7 +950,19 @@
       viewer = window.AFrame3D.createViewer(canvas, {
         background: '#131e19',
         free: () => stage.classList.contains('is-full'),
+        // на сторінці кнопки ракурсів лежать поверх низу полотна — модель тримаємо над ними
+        inset: () => (stage.classList.contains('is-full') ? 0 : 54),
         onLabels(points) {
+          // два підписи не накладаються: той, що нижче, відсувається ще нижче
+          const placed = [];
+          ['height', 'length', 'width'].forEach((key) => {
+            const p = points[key];
+            if (!p) return;
+            placed.forEach((q) => {
+              if (Math.abs(p[0] - q[0]) < 120 && Math.abs(p[1] - q[1]) < 26) p[1] = q[1] + (p[1] >= q[1] ? 26 : -26);
+            });
+            placed.push(p);
+          });
           Object.keys(dims).forEach((key) => {
             const label = dims[key];
             if (!label) return;
@@ -1292,9 +1304,10 @@
       svg.toggleAttribute('hidden', use3d);
       if (use3d) {
         viewer.setScene(window.AFrame3D.buildScene(g));
-        dims.width.textContent = comma(g.width) + ' м';
-        dims.length.textContent = comma(g.length) + ' м';
-        dims.height.textContent = comma(g.ridge) + ' м';
+        // підпис називає свій розмір — не сплутати, навіть коли модель повернуто
+        dims.width.textContent = 'ширина ' + comma(g.width) + ' м';
+        dims.length.textContent = 'довжина ' + comma(g.length) + ' м';
+        dims.height.textContent = 'висота ' + comma(g.ridge) + ' м';
         canvas.setAttribute(
           'aria-label',
           'Тривимірна модель А-фрейму ' + comma(g.width) + ' × ' + comma(g.length) + ' м, висота ' + comma(g.ridge) + ' м. Обертайте мишею, пальцем або стрілками.',

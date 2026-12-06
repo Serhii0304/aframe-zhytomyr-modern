@@ -257,21 +257,37 @@
     const px = -Math.min(Math.max(half * 0.5, 1.2), Math.max(half - 0.5, 0.6));
     addPerson(m, px, 0, zf + DECK * 0.5);
 
-    // розмірні лінії: ширина перед терасою, довжина збоку, висота біля переднього кута
+    // Розмірні лінії. Кожен розмір має лінії з різних боків будинку, а показується лише та,
+    // що з боку глядача (див. pickDims): лінію з її підписом ніколи не затуляє сам будинок.
     const ink = hex('#e9e5d8');
     const th = Math.max(0.03, R * 0.007);
     const gy = -BASE + 0.03;
-    const zw = zf + DECK + 1.2, xl = half + 1.1, xh = -half - 0.9, zh = zf + over;
-    m.box(-half, gy, zw - th, half, gy + th, zw + th, ink, MAT.flat);
-    m.box(xl - th, gy, zb, xl + th, gy + th, zf, ink, MAT.flat);
-    m.box(xh - th, 0, zh - th, xh + th, H, zh + th, ink, MAT.flat);
     const tick = 0.22 + R * 0.01;
-    for (const s of [-1, 1]) {
-      m.box(s * half - th, gy, zw - tick, s * half + th, gy + th, zw + tick, ink, MAT.flat);
-      m.box(xl - tick, gy, s * zf - th, xl + tick, gy + th, s * zf + th, ink, MAT.flat);
+    const tag = (group, variant) => () => [group, variant];
+    const dims = { width: {}, length: {}, height: {} };
+    for (const side of [1, -1]) {
+      // ширина: перед терасою (side = 1) або за задньою стіною (side = -1)
+      const zw = side > 0 ? zf + DECK + 1.2 : zb - 1.5;
+      m.box(-half, gy, zw - th, half, gy + th, zw + th, ink, MAT.flat, tag(1, side));
+      for (const s of [-1, 1])
+        m.box(s * half - th, gy, zw - tick, s * half + th, gy + th, zw + tick, ink, MAT.flat, tag(1, side));
+      dims.width[side] = { mid: [0, gy, zw], a: [-half, gy, zw], b: [half, gy, zw] };
+      // довжина: праворуч (side = 1) або ліворуч від будинку
+      const xl = side * (half + 1.1);
+      m.box(xl - th, gy, zb, xl + th, gy + th, zf, ink, MAT.flat, tag(2, side));
+      for (const s of [-1, 1])
+        m.box(xl - tick, gy, s * zf - th, xl + tick, gy + th, s * zf + th, ink, MAT.flat, tag(2, side));
+      dims.length[side] = { mid: [xl, gy, 0], a: [xl, gy, zb], b: [xl, gy, zf] };
     }
-    m.box(xh - tick, -th, zh - th, xh + tick, th, zh + th, ink, MAT.flat);
-    m.box(xh - tick, H - th, zh - th, xh + tick, H + th, zh + th, ink, MAT.flat);
+    // висота: стійка біля одного з чотирьох кутів; код кута 0…3 = (праворуч ? 1 : 0) + (спереду ? 2 : 0)
+    for (let code = 0; code < 4; code++) {
+      const xh = (code & 1 ? 1 : -1) * (half + 0.9);
+      const zh = code & 2 ? zf + over : zb - over;
+      m.box(xh - th, 0, zh - th, xh + th, H, zh + th, ink, MAT.flat, tag(3, code));
+      m.box(xh - tick, -th, zh - th, xh + tick, th, zh + th, ink, MAT.flat, tag(3, code));
+      m.box(xh - tick, H - th, zh - th, xh + tick, H + th, zh + th, ink, MAT.flat, tag(3, code));
+      dims.height[code] = { mid: [xh, H * 0.5, zh], a: [xh, 0, zh], b: [xh, H, zh] };
+    }
 
     const treeStart = m.count();
     // сосни довкола: висота справжня, тож великий будинок «виростає» поруч із ними
@@ -297,12 +313,25 @@
       target: [0, H * 0.4, DECK * 0.35],
       glow: [0, Math.min(H * 0.35, 2.4), zf + 0.7, 1.4 + W * 0.4],
       foot: [half + 0.4, (L + DECK) / 2 + 0.3, DECK / 2],
-      labels: {
-        width: [0, gy, zw + 0.55 + R * 0.03],
-        length: [xl + 0.55 + R * 0.03, gy, 0],
-        height: [xh - 0.2, H * 0.5, zh],
-      },
+      dims,
     };
+  }
+
+  /**
+   * Які розмірні лінії показувати з поточного ракурсу: завжди ті, що з боку глядача.
+   * prev — попередній вибір: біля межі він не перемикається туди-сюди від найменшого руху.
+   * Повертає { width: ±1 (спереду/ззаду), length: ±1 (праворуч/ліворуч), sideView, corner: 0…3 }.
+   */
+  function pickDims(prev, yaw) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const p = prev || { width: 1, length: 1, sideView: false };
+    const width = c > 0.2 ? 1 : c < -0.2 ? -1 : p.width;
+    const length = s > 0.2 ? 1 : s < -0.2 ? -1 : p.length;
+    // стійка висоти: у ближнього торця; спереду й ззаду — з дальшого боку (поруч із фасадом,
+    // не перед дахом), а коли дивимося збоку — з ближчого, інакше її сховав би будинок
+    const sideView = Math.abs(c) < 0.3 ? true : Math.abs(c) > 0.5 ? false : p.sideView;
+    const poleX = sideView ? length : -length;
+    return { width, length, sideView, corner: (poleX > 0 ? 1 : 0) + (width > 0 ? 2 : 0) };
   }
 
   /* ---------- Камера ---------- */
@@ -321,9 +350,12 @@
     return o;
   }
 
-  /** Матриця «проєкція × вид» і положення ока для стану камери {yaw, pitch, zoom}. */
-  function cameraFor(scene, view, aspect) {
-    const dist = fitDistance(scene.radius, aspect) / (view.zoom * (aspect < 0.9 ? 1.22 : 1));
+  /**
+   * Матриця «проєкція × вид» і положення ока для стану камери {yaw, pitch, zoom}.
+   * inset — частка висоти кадру внизу, зайнята кнопками: сцена зменшується й піднімається над ними.
+   */
+  function cameraFor(scene, view, aspect, inset) {
+    const dist = fitDistance(scene.radius, aspect) / (view.zoom * (aspect < 0.9 ? 1.22 : 1.1)); // куля з запасом: підсуваємо камеру трохи ближче
     const cp = Math.cos(view.pitch);
     const t = scene.target;
     const eye = [t[0] + dist * Math.sin(view.yaw) * cp, t[1] + dist * Math.sin(view.pitch), t[2] + dist * Math.cos(view.yaw) * cp];
@@ -352,7 +384,15 @@
       0, 0, (farPlane + near) / (near - farPlane), -1,
       0, 0, (2 * farPlane * near) / (near - farPlane), 0,
     ]);
-    return { matrix: multiply(proj, viewM), eye, dist };
+    const matrix = multiply(proj, viewM);
+    if (inset > 0) {
+      const k = 1 - inset;
+      for (let c = 0; c < 4; c++) {
+        matrix[c * 4] *= k;
+        matrix[c * 4 + 1] = matrix[c * 4 + 1] * k + matrix[c * 4 + 3] * inset;
+      }
+    }
+    return { matrix, eye, dist };
   }
 
   /** Точка сцени → координати на екрані (частки 0…1 від лівого верхнього кута) або null, якщо позаду камери. */
@@ -388,7 +428,7 @@
     'precision mediump float;',
     '#endif',
     'varying vec3 vPos; varying vec3 vN; varying vec3 vCol; varying float vMat; varying vec2 vUv;',
-    'uniform vec3 uEye; uniform vec3 uBg; uniform vec4 uGlow; uniform vec3 uFoot; uniform float uR; uniform vec3 uCut; uniform vec2 uFog; uniform float uPx;',
+    'uniform vec3 uEye; uniform vec3 uBg; uniform vec4 uGlow; uniform vec3 uFoot; uniform float uR; uniform vec3 uCut; uniform vec2 uFog; uniform float uPx; uniform vec3 uDim;',
     'void main(){',
     '  vec3 V = normalize(uEye - vPos);',
     '  vec3 n = normalize(vN);',
@@ -403,7 +443,9 @@
     '    warm += (smoothstep(0.20, 0.22, band) - smoothstep(0.28, 0.30, band)) * 0.09;',
     '    float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);',
     '    col = mix(warm, vec3(0.38, 0.47, 0.52), fres * 0.4);',
-    '  } else if (vMat > 4.5 && vMat < 5.5) {', // розмірні лінії: без освітлення
+    '  } else if (vMat > 4.5 && vMat < 5.5) {', // розмірні лінії: без освітлення; лише ті, що з боку глядача
+    '    float want = vUv.x < 1.5 ? uDim.x : (vUv.x < 2.5 ? uDim.y : uDim.z);',
+    '    if (abs(vUv.y - want) > 0.25) discard;',
     '    col = vCol;',
     '  } else {',
     '    if (vMat > 1.5 && vMat < 3.5) {', // дошки й шви фальцю
@@ -449,6 +491,7 @@
   /**
    * Створює переглядач на canvas. Повертає null, якщо WebGL недоступний.
    * options: background '#rrggbb', free() → чи дозволено масштаб коліщатком,
+   *          inset() → скільки пікселів унизу полотна зайнято кнопками,
    *          onLabels(points) — куди поставити підписи розмірів, onInteract(), onLost().
    */
   function createViewer(canvas, options) {
@@ -487,7 +530,7 @@
         gl.enableVertexAttribArray(location);
         gl.vertexAttribPointer(location, spec[1], gl.FLOAT, false, bytes, spec[2] * 4);
       });
-      ['uVP', 'uEye', 'uBg', 'uGlow', 'uFoot', 'uR', 'uCut', 'uFog', 'uPx'].forEach((name) => {
+      ['uVP', 'uEye', 'uBg', 'uGlow', 'uFoot', 'uR', 'uCut', 'uFog', 'uPx', 'uDim'].forEach((name) => {
         uniform[name] = gl.getUniformLocation(program, name);
       });
       gl.enable(gl.DEPTH_TEST);
@@ -501,6 +544,7 @@
     const bg = hex(opts.background || '#131e19');
     const view = { yaw: VIEWS.default.yaw, pitch: VIEWS.default.pitch, zoom: 1 };
     let scene = null;
+    let pick = null; // які розмірні лінії зараз показано
     let queued = 0;
     let alive = true;
     let animation = 0;
@@ -524,7 +568,8 @@
       queued = 0;
       if (!alive || !scene || !resize()) return;
       const aspect = canvas.width / canvas.height;
-      const camera = cameraFor(scene, view, aspect);
+      const inset = opts.inset ? clamp(opts.inset() / Math.max(1, canvas.clientHeight), 0, 0.4) : 0;
+      const camera = cameraFor(scene, view, aspect, inset);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(bg[0], bg[1], bg[2], 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -539,6 +584,8 @@
       const cut = 1 - clamp((view.pitch - 0.85) / 0.3, 0, 1);
       gl.uniform3f(uniform.uCut, Math.sin(view.yaw), Math.cos(view.yaw), cut);
       gl.uniform2f(uniform.uFog, camera.dist + scene.radius * 0.8, camera.dist + scene.radius * 5.5);
+      pick = pickDims(pick, view.yaw);
+      gl.uniform3f(uniform.uDim, pick.width, pick.length, pick.corner);
       // спершу все непрозоре, потім сосни: ті, що опинилися перед будинком, тануть
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLES, 0, scene.treeStart);
@@ -546,11 +593,22 @@
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.drawArrays(gl.TRIANGLES, scene.treeStart, scene.count - scene.treeStart);
       if (opts.onLabels) {
+        // Підпис стоїть рівно посередині своєї лінії — тієї самої, яку щойно намальовано
+        const shown = {
+          width: scene.dims.width[pick.width],
+          length: scene.dims.length[pick.length],
+          height: scene.dims.height[pick.corner],
+        };
+        const cw = canvas.clientWidth, ch = canvas.clientHeight;
         const points = {};
-        Object.keys(scene.labels).forEach((key) => {
-          const p = project(camera.matrix, scene.labels[key]);
-          points[key] = p && p[0] > 0.02 && p[0] < 0.98 && p[1] > 0.03 && p[1] < 0.97
-            ? [p[0] * canvas.clientWidth, p[1] * canvas.clientHeight]
+        Object.keys(shown).forEach((key) => {
+          const line = shown[key];
+          const p = project(camera.matrix, line.mid);
+          const a = project(camera.matrix, line.a), b = project(camera.matrix, line.b);
+          // лінію видно майже з торця — число біля неї нічого не скаже, тож підпис ховаємо
+          const readable = a && b && Math.hypot((a[0] - b[0]) * cw, (a[1] - b[1]) * ch) > 36;
+          points[key] = p && readable && p[0] > 0.04 && p[0] < 0.96 && p[1] > 0.04 && p[1] < 0.97 - inset
+            ? [p[0] * cw, p[1] * ch]
             : null;
         });
         opts.onLabels(points);
@@ -728,5 +786,5 @@
     return api;
   }
 
-  return { buildScene, createViewer, cameraFor, fitDistance, project, VIEWS, STRIDE, MAT };
+  return { buildScene, createViewer, cameraFor, fitDistance, project, pickDims, VIEWS, STRIDE, MAT };
 });

@@ -98,6 +98,78 @@ test('Точка позаду камери не потрапляє на екра
   const camera = m3d.cameraFor(sc, { yaw: 0, pitch: 0.2, zoom: 1 }, 1.25);
   const behind = [camera.eye[0], camera.eye[1], camera.eye[2] + 5];
   assert.equal(m3d.project(camera.matrix, behind), null);
-  // підписи розмірів — перед камерою і в кадрі
-  for (const key of ['width', 'length', 'height']) assert.ok(m3d.project(camera.matrix, sc.labels[key]), key);
+});
+
+test('Розмірні лінії є з кожного боку будинку, а підпис стоїть рівно посередині своєї лінії', () => {
+  const g = lib.aframeGeometry({ width: 7, length: 11, angle: 62, loft: 0 });
+  const sc = m3d.buildScene(g);
+  const mid = (line) => line.a.map((v, i) => (v + line.b[i]) / 2);
+  const close = (p, q) => p.every((v, i) => Math.abs(v - q[i]) < 1e-9);
+  for (const side of [1, -1]) {
+    const w = sc.dims.width[side], l = sc.dims.length[side];
+    assert.ok(close(w.mid, mid(w)) && close(l.mid, mid(l)));
+    assert.equal(w.b[0] - w.a[0], 7, 'лінія ширини має довжину саме в ширину будинку');
+    assert.equal(l.b[2] - l.a[2], 11, 'лінія довжини — у довжину будинку');
+    assert.ok(Math.sign(w.mid[2]) === side && Math.abs(w.mid[2]) > 5.5, 'ширина — поза будинком, спереду або ззаду');
+    assert.ok(Math.sign(l.mid[0]) === side && Math.abs(l.mid[0]) > 3.5, 'довжина — поза будинком, праворуч або ліворуч');
+  }
+  for (let code = 0; code < 4; code++) {
+    const h = sc.dims.height[code];
+    assert.ok(close(h.mid, mid(h)));
+    assert.ok(Math.abs(h.b[1] - h.a[1] - sc.height) < 1e-9, 'стійка — на всю висоту до коника');
+    assert.equal(Math.sign(h.mid[0]), code & 1 ? 1 : -1);
+    assert.equal(Math.sign(h.mid[2]), code & 2 ? 1 : -1);
+  }
+});
+
+test('З будь-якого ракурсу показано лінії з боку глядача — будинок їх не затуляє', () => {
+  const sc = scene({ width: 6, length: 8, angle: 60, loft: 0.5 });
+  let pick = null;
+  for (let step = 0; step <= 720; step++) {
+    const yaw = (step / 360) * Math.PI * 2 - Math.PI * 2; // два повні оберти в обидва боки від нуля
+    pick = m3d.pickDims(pick, yaw);
+    const eye = [Math.sin(yaw), Math.cos(yaw)]; // напрямок від будинку до камери, у плані
+    const w = sc.dims.width[pick.width].mid, l = sc.dims.length[pick.length].mid;
+    // лінія або з боку камери, або майже збоку від неї (тоді її й так видно повз будинок)
+    assert.ok(w[2] * eye[1] > -0.21 * Math.abs(w[2]), 'ширина за будинком при ' + step);
+    assert.ok(l[0] * eye[0] > -0.21 * Math.abs(l[0]), 'довжина за будинком при ' + step);
+    const h = sc.dims.height[pick.corner].mid;
+    assert.equal(Math.sign(h[2]), pick.width, 'стійка висоти — біля того ж торця, що й лінія ширини');
+    assert.ok([0, 1, 2, 3].includes(pick.corner));
+  }
+});
+
+test('Біля межі вибір ліній не смикається туди-сюди', () => {
+  // камера рівно збоку (cos ≈ 0): дрібні коливання кута не перемикають лінію ширини
+  // підходимо збоку спереду й зупиняємося рівно збоку — далі лише дрібне тремтіння
+  let pick = m3d.pickDims(m3d.pickDims(null, Math.PI / 2 - 0.5), Math.PI / 2);
+  const first = pick.width;
+  let switches = 0;
+  for (let i = 0; i < 200; i++) {
+    const next = m3d.pickDims(pick, Math.PI / 2 + Math.sin(i) * 0.15);
+    if (next.width !== pick.width || next.corner !== pick.corner) switches++;
+    pick = next;
+  }
+  assert.equal(pick.width, first);
+  assert.equal(switches, 0);
+  // а справжній поворот на інший бік — перемикає
+  assert.equal(m3d.pickDims(pick, Math.PI).width, -1);
+  assert.equal(m3d.pickDims(pick, 0).width, 1);
+  assert.equal(m3d.pickDims(null, -Math.PI / 2).length, -1);
+});
+
+test('Відступ під кнопки зменшує й піднімає кадр, не спотворюючи його', () => {
+  const sc = scene({ width: 6, length: 8, angle: 60, loft: 0 });
+  const view = Object.assign({ zoom: 1 }, m3d.VIEWS.default);
+  const plain = m3d.cameraFor(sc, view, 1.25);
+  const inset = m3d.cameraFor(sc, view, 1.25, 0.2);
+  const center = m3d.project(inset.matrix, sc.target);
+  assert.ok(Math.abs(center[0] - 0.5) < 1e-4, 'по горизонталі центр на місці');
+  assert.ok(Math.abs(center[1] - 0.4) < 1e-4, 'по вертикалі центр піднято на половину відступу');
+  // будь-яка точка лишається вище за смугу кнопок, якщо була в кадрі
+  for (const p of [[-3, 0, 4], [3, 0, -4], [0, sc.height, 0], [3, -0.5, 6]]) {
+    const a = m3d.project(plain.matrix, p), b = m3d.project(inset.matrix, p);
+    assert.ok(Math.abs((b[0] - 0.5) - (a[0] - 0.5) * 0.8) < 1e-4);
+    assert.ok(Math.abs(b[1] - a[1] * 0.8) < 1e-4);
+  }
 });
